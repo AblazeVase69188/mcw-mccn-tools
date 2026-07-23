@@ -1,0 +1,6 @@
+output/
+cache/
+test.py
+__pycache__/
+webapp/
+.git_old/

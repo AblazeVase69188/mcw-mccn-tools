@@ -1,0 +1,584 @@
+import datetime
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import requests
+
+import g79_notice_parse
+import g79_version_row
+import mcw_mccn_lib
+
+
+def is_file_exists(filename):  # 判断文件是否存在
+    dir = Path("output")
+    if not dir.exists():
+        dir.mkdir()
+    
+    file_path = dir / filename
+    return file_path.exists()
+
+
+def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
+    if not isinstance(section, int) or section < 0:
+        return WIKI_BASE_URL + requests.utils.quote(page_name) + "?action=edit"
+    return WIKI_BASE_URL + requests.utils.quote(page_name) + f"?action=edit&section={section}"
+
+
+def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
+    new_rows = [row.copy() for row in rows]
+    seen_versions = set()
+    mobile_versions = set()
+    priorities = ['android', 'ios', 'x19_patch', 'x19_base']
+
+    for platform in priorities:
+        for row in new_rows:
+            v = row.get(platform)
+            if v and v != "&ndash;" and v not in seen_versions:
+                seen_versions.add(v)
+                row[platform] = f"{{{{text anchor|{v}}}}}"
+                if platform in ['android', 'ios']:
+                    mobile_versions.add(v)
+
+    return new_rows, mobile_versions
+
+
+def get_g79_last_full_main_version():  # 获取手游版最新主版本
+    try:
+        response = requests.get("https://adl.netease.com/d/g/mc/c/gwnew?type=android")
+        response.raise_for_status()
+        response.encoding = "utf-8"
+        text = response.text
+    except Exception as e:
+        print(f"手游版最新主版本获取失败：{e}")
+        input("按回车键退出")
+        sys.exit(1)
+    start_idx = text.find("https://g79.gdl.netease.com")
+    end_idx = text.find(".apk", start_idx)
+    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+        # 28 = len("https://g79.gdl.netease.com/")
+        filename_parts = text[start_idx + 28:end_idx].split("-")
+        for part in filename_parts:
+            if len(part) < 12 or '.' not in part:
+                continue
+            parts = part.split(".")
+            if len(parts) != 4:
+                continue
+            all_digits = True
+            for p in parts:
+                if not p.isdigit():
+                    all_digits = False
+                    break
+            if not all_digits:
+                continue
+            if len(parts[3]) == 6:
+                return part
+
+    print("手游版官包链接解析失败")
+    return input("填写当前手游版主版本号：").strip()
+
+
+def get_g79_last_main_version(full_version):  # 获取手游版最新主版本前3位
+    parts = full_version.split(".")
+    return f"{parts[0]}.{parts[1]}.{parts[2]}"
+
+
+def get_version_top(version):  # 获取版本号前2位（元组）
+    parts = version.split(".")
+    return (int(parts[0]), int(parts[1]))
+
+
+def parse_x19_notice(notice_raw):
+    parts = notice_raw.splitlines()
+    blocks = []
+    for p in parts:
+        text = p.strip()
+        if text:
+            blocks.append(format_x19_notice(text))
+    return blocks
+
+
+def format_x19_notice(notice_line):
+    if notice_line.startswith("- "):
+        return "* " + notice_line[2:]
+    
+    i = 0
+    while i < len(notice_line) and notice_line[i].isdigit():
+        i += 1
+    if i > 0:
+        if i < len(notice_line) and notice_line[i] == '、':
+            return "* " + notice_line[i+1:]
+        if i + 1 < len(notice_line) and notice_line[i] == '.' and notice_line[i+1] == ' ':
+            return "* " + notice_line[i+2:]
+    
+    return "* " + notice_line
+
+
+WIKI_BASE_URL = "https://zh.minecraft.wiki/w/"
+PB_PATH = "D:/appfiles/FeverGames Apps"
+
+release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
+
+# 手游版/基岩互通版
+g79_update_notice_raw = mcw_mccn_lib.get_g79_notice()
+g79_update_notice_json = g79_notice_parse.notice_to_json(g79_update_notice_raw)
+g79_main_version_full = get_g79_last_full_main_version()
+g79_main_version = get_g79_last_main_version(g79_main_version_full)
+g79_main_version_top = get_version_top(g79_main_version)
+g79_android_list, g79_ios_list = mcw_mccn_lib.get_g79_list()
+x19_pb_version_code = mcw_mccn_lib.get_x19_pb_code()
+
+g79_notice_updated = False
+g79_main_version_updated = False
+android_updated = []
+android_pkg_dates = []
+ios_updated = []
+ios_pkg_dates = []
+pb_updated = False
+pb_version_updated = False
+x19_pb_version = None
+x19_pb_patch_version = None
+
+if is_file_exists("g79.json"):
+    with open("output/g79.json", "r", encoding="utf-8") as f:
+        g79_json = json.load(f)
+    
+    android_updated = [item for item in g79_android_list if item not in g79_json["android"]]
+    ios_updated = [item for item in g79_ios_list if item not in g79_json["ios"]]
+
+    if g79_json["update_notice"] != g79_update_notice_json:
+        print("发现手游版更新公告更新")
+        notice_diff = g79_notice_parse.notice_diff(g79_json["update_notice"], g79_update_notice_json)
+        g79_json["update_notice"] = g79_update_notice_json
+        g79_notice_updated = True
+    if g79_json["main_version"] != g79_main_version:
+        print("发现手游版主版本更新")
+        g79_json["main_version"] = g79_main_version
+        g79_main_version_updated = True
+    if android_updated:
+        print("发现手游版Android更新")
+        g79_json["android"] = g79_android_list
+    if ios_updated:
+        print("发现手游版iOS更新")
+        g79_json["ios"] = g79_ios_list
+    if g79_json["pb_version_code"] != x19_pb_version_code:
+        print("发现基岩互通版更新")
+        g79_json["pb_version_code"] = x19_pb_version_code
+        pb_updated = True
+    if not g79_notice_updated and not android_updated and not ios_updated and not pb_updated:
+        print("没有发现手游版更新")
+    else:
+        if pb_updated:
+            print("正在启动基岩互通版")
+            subprocess.Popen([PB_PATH + "/MCBedrock/Minecraft.Windows.exe"])
+            print("基岩互通版版本号需要打开游戏自己读取，补丁版本号可自动读取")
+            x19_pb_version = input("填写基岩互通版版本号：").strip()
+            with open(PB_PATH + "/MCBedrock/data/manifest", "r", encoding="utf-8") as f:
+                x19_pb_manifest = json.load(f)
+            x19_pb_patch_version = x19_pb_manifest["version"]
+            if g79_json["pb_version"] != x19_pb_version:
+                pb_version_updated = True
+            g79_json["pb_version"] = x19_pb_version
+
+            x19_pb_top = get_version_top(x19_pb_version)
+            if x19_pb_top > g79_main_version_top:
+                print("发现手游版主版本更新")
+                g79_main_version_new = get_g79_last_main_version(x19_pb_version)
+                print(f"⭐ 编辑主版本页面：{get_edit_url(f'中国版:手游版{g79_main_version_new}')}")
+                print("内容为：")
+                print("|-")
+                print("| &ndash;")
+                print("| &ndash;")
+                print(f"| {{{{text anchor|{x19_pb_version}}}}}") if x19_pb_version != x19_pb_patch_version else print(f"| {x19_pb_version}")
+                print(f"| {{{{text anchor|{x19_pb_patch_version}}}}}")
+                print("| &ndash;")
+                print(f"| {release_date}")
+                print("| &ndash;")
+
+                print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{x19_pb_patch_version}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version_new}#{x19_pb_patch_version}]]")
+                if x19_pb_version != x19_pb_patch_version:
+                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{x19_pb_version}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version_new}#{x19_pb_version}]]")
+
+                print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
+                print("内容为：")
+                print("|-")
+                print("| &ndash;")
+                print("| &ndash;")
+                print(f"| {x19_pb_version}")
+                print(f"| {x19_pb_patch_version}")
+                print("| &ndash;")
+                print(f"| {release_date}")
+
+        # 生成wiki内容
+        if g79_notice_updated:
+            print("更新公告发生了以下更改：")
+            print(notice_diff)
+            g79_update_notice_text = g79_notice_parse.format_notice(g79_update_notice_json)
+
+        if android_updated:
+            for v in android_updated:
+                mtime = mcw_mccn_lib.get_g79_pkgtime("android", v)
+                android_pkg_dates.append(mtime)
+
+        if ios_updated:
+            for v in ios_updated:
+                mtime = mcw_mccn_lib.get_g79_pkgtime("ios", v)
+                ios_pkg_dates.append(mtime)
+        
+        if android_updated or ios_updated or pb_updated:
+            g79_preview_version_top, g79_preview_version_history, g79_version_history = g79_version_row.get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, g79_main_version_top)
+            g79_preview_version_history_vanchor, preview_mobile_versions = add_vanchor(g79_preview_version_history)
+            g79_version_history_vanchor, mobile_versions = add_vanchor(g79_version_history)
+
+            if g79_preview_version_history:
+                print(f"⭐ 编辑热更新段落（抢先体验版）：{get_edit_url(f'中国版:手游版{g79_preview_version_top}.0')}")
+                print("内容为：")
+                for row in g79_preview_version_history_vanchor:
+                    print("|-")
+                    print(f"| {row['android']}")
+                    print(f"| {row['ios']}")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
+
+                for v in preview_mobile_versions:
+                    print(f"⭐ 重定向页面（抢先体验版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_preview_version_top}.0#{v}]]")
+
+            if g79_version_history:
+                print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}')}")
+                print("内容为：")
+                for row in g79_version_history_vanchor:
+                    print("|-")
+                    print(f"| {row['android']}")
+                    print(f"| {row['ios']}")
+                    print(f"| {row['x19_base']}")
+                    print(f"| {row['x19_patch']}")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
+
+                for v in mobile_versions:
+                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
+                x19_pb_versions = []
+                if x19_pb_patch_version:
+                    x19_pb_versions.append(x19_pb_patch_version)
+                if pb_version_updated and x19_pb_version != x19_pb_patch_version:
+                    x19_pb_versions.append(x19_pb_version)
+                for v in x19_pb_versions:
+                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
+
+            # 未来可能会做输出具体内容的功能
+            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+            if g79_preview_version_history or g79_version_history:
+                print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
+                print("内容为：")
+
+            if g79_preview_version_history:
+                for row in g79_preview_version_history:
+                    print("|-")
+                    print(f"| style=\"background-color:#3d63\" | {row['android']}") if row['android'] != "&ndash;" else print("| &ndash;")
+                    print(f"| style=\"background-color:#3d63\" | {row['ios']}") if row['ios'] != "&ndash;" else print("| &ndash;")
+                    print(f"| &ndash;")
+                    print(f"| &ndash;")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+
+            if g79_version_history:
+                for row in g79_version_history:
+                    print("|-")
+                    print(f"| {row['android']}")
+                    print(f"| {row['ios']}")
+                    print(f"| {row['x19_base']}")
+                    print(f"| {row['x19_patch']}")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+
+        elif g79_notice_updated:
+            print(f"（可能需要）⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}')}")
+
+        if g79_main_version_updated:
+            print(f"⭐ 重定向页面：{get_edit_url(f'中国版:手游版{g79_main_version_full}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}]]")
+            print(f"⭐ 在导航模板和上一个版本页面添加新版本：{get_edit_url('Template:Navbox China Edition versions')}")
+            print(f"⭐ 编辑手游版版本记录：{get_edit_url('中国版:手游版版本记录')}")
+
+        if pb_version_updated:
+            print(f"⭐ 编辑基岩互通版版本记录：{get_edit_url('中国版:基岩互通版版本记录', 1)}")
+            print("内容为：")
+            print("|-")
+            print(f"| [[MCCN:基岩互通版{x19_pb_version}|{x19_pb_version}]]")
+            print(f"| {release_date}")
+
+        with open("output/g79.json", "w", encoding="utf-8") as f:
+            json.dump(g79_json, f, ensure_ascii=False, indent=4)
+        print("已保存更新内容至本地")
+
+else:
+    print("本地没有手游版信息，仅做保存操作")
+    x19_pb_version = input("填写基岩互通版版本号：").strip()
+    g79_json = {
+        "update_notice": g79_update_notice_json,
+        "main_version": g79_main_version,
+        "android": g79_android_list,
+        "ios": g79_ios_list,
+        "pb_version_code": x19_pb_version_code,
+        "pb_version": x19_pb_version
+    }
+    with open("output/g79.json", "w", encoding="utf-8") as f:
+        json.dump(g79_json, f, ensure_ascii=False, indent=4)
+
+# 手游版开发者测试版
+android_dev_updated = input("要生成Android开发者测试版信息，请输入文本：")
+if android_dev_updated != "":
+    g79_android_dev = input("填写当前的Android开发者测试版版本号：").strip()
+    g79_android_dev_type = input("填写开发者测试版类型（beta/stable）：")
+    if g79_android_dev_type in ["1", "b", "beta"]:
+        g79_android_dev_type = "beta"
+    elif g79_android_dev_type in ["2", "s", "stable"]:
+        g79_android_dev_type = "stable"
+    elif g79_android_dev_type == "":
+        g79_android_dev_type = "&ndash;"
+    
+    android_dev_pkgdate = mcw_mccn_lib.get_zip_modify_time(g79_android_dev, android_dev=True)
+    
+    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录')}")
+    print("内容为：")
+    print("|-")
+    print(f"| {{{{text anchor|{g79_android_dev}}}}}")
+    print(f"| {g79_android_dev_type}")
+    print(f"| {android_dev_pkgdate}")
+    print(f"| {release_date}")
+    print("| &ndash;")
+
+    print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+x19_pb_dev_updated = input("要生成基岩互通版开发者测试版信息，请输入文本：")
+if x19_pb_dev_updated != "":
+    x19_pb_dev_url = input("填写当前的基岩互通版开发者测试版下载链接：").strip()
+    start_idx = x19_pb_dev_url.rfind("_")
+    end_idx = x19_pb_dev_url.rfind(".zip")
+    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+        x19_pb_dev_version = x19_pb_dev_url[start_idx + 1:end_idx]
+    else:
+        print("基岩互通版开发者测试版版本号解析失败")
+        x19_pb_dev_version = input("填写当前的基岩互通版开发者测试版版本号：").strip()
+    
+    x19_pb_dev_pkgdate = mcw_mccn_lib.get_zip_modify_time(x19_pb_dev_url)
+    
+    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录')}")
+    print("内容为：")
+    print("|-")
+    print(f"| {{{{text anchor|{x19_pb_dev_version}}}}}")
+    print(f"| {x19_pb_dev_pkgdate}")
+    print(f"| {release_date}")
+    print("| &ndash;")
+
+    print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+# Java经典版
+x19_version_list = mcw_mccn_lib.get_x19_versions()
+x19_last_version = x19_version_list[-1]
+x19_version_parts = x19_last_version.split(".")
+x19_main_version = f"{x19_version_parts[0]}.{x19_version_parts[1]}.0"  # 期待Java经典版版本体系重构
+x19_update_notice_raw = mcw_mccn_lib.get_x19_notice(f"{x19_version_parts[0]}.{x19_version_parts[1]}.{x19_version_parts[2]}")
+x19_update_notice_json = parse_x19_notice(x19_update_notice_raw)
+
+x19_updated = []
+x19_notice_removed = []
+x19_notice_added = []
+x19_notice_updated = False
+x19_pkg_dates = []
+
+if is_file_exists("x19.json"):
+    with open("output/x19.json", "r", encoding="utf-8") as f:
+        x19_json = json.load(f)
+    
+    x19_updated = [v for v in reversed(x19_version_list) if v not in x19_json["list"]]
+    x19_notice_removed = [item for item in x19_json["update_notice"] if item not in x19_update_notice_json]
+    x19_notice_added = [item for item in x19_update_notice_json if item not in x19_json["update_notice"]]
+
+    if x19_notice_removed or x19_notice_added:
+        print("发现Java经典版更新公告更新")
+        if x19_notice_removed:
+            print("上一更新公告移除了：")
+            for item in x19_notice_removed:
+                print("    " + item)
+        if x19_notice_added:
+            print("当前更新公告添加了：")
+            for item in x19_notice_added:
+                print("    " + item)
+        x19_json["update_notice"] = x19_update_notice_json
+        x19_notice_updated = True
+    
+    if x19_updated:
+        print("发现Java经典版更新")
+        x19_json["list"] = x19_version_list
+        x19_pkg_dates = mcw_mccn_lib.get_x19_pkgtimes(x19_updated)
+
+        print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:端游版{x19_main_version}')}")
+        print("内容为：")
+        if len(x19_updated) == 1:
+            print("|-")
+            print(f"| {{{{text anchor|{x19_updated[0]}}}}}")
+            print(f"| {x19_pkg_dates[0]}")
+            print(f"| {release_date}")
+            if x19_notice_updated and x19_update_notice_json != ["* 修复若干问题，优化玩家体验"]:
+                print("|\n" + "\n".join(x19_update_notice_json))
+            else:
+                print("| &ndash;")
+        else:
+            for idx, (v, t) in enumerate(zip(x19_updated, x19_pkg_dates)):
+                print('|-')
+                print(f'| {{{{text anchor|{v}}}}}')
+                print(f'| {t}')
+                if idx == 0:
+                    print(f'| rowspan="{len(x19_updated)}" | {release_date}')
+                    if x19_notice_updated and x19_update_notice_json != ["* 修复若干问题，优化玩家体验"]:
+                        print(f'| rowspan="{len(x19_updated)}" |\n' + '\n'.join(x19_update_notice_json))
+                    else:
+                        print(f'| rowspan="{len(x19_updated)}" | &ndash;')
+
+        for v in x19_updated:
+            print(f"⭐ 重定向页面：{get_edit_url(f'中国版:Java经典版{v}')}，内容为：#REDIRECT [[中国版:端游版{x19_main_version}#{v}]]")
+
+        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+        print(f"⭐ 编辑Java经典版版本记录（热更新）：{get_edit_url('中国版:Java经典版版本记录/热更新', 1)}")
+        print("内容为：")
+        if len(x19_updated) == 1:
+            print("|-")
+            print(f"| {x19_updated[0]}")
+            print(f"| {x19_pkg_dates[0]}")
+            print(f"| {release_date}")
+        else:
+            for idx, (v, t) in enumerate(zip(x19_updated, x19_pkg_dates)):
+                print('|-')
+                print(f'| {v}')
+                print(f'| {t}')
+                if idx == 0:
+                    print(f'| rowspan="{len(x19_updated)}" | {release_date}')
+    
+    if not x19_updated and not x19_notice_updated:
+        print("没有发现Java经典版更新")
+    else:
+        with open("output/x19.json", "w", encoding="utf-8") as f:
+            json.dump(x19_json, f, ensure_ascii=False, indent=4)
+        print("已保存更新内容至本地")
+
+else:
+    print("本地没有Java经典版信息，仅做保存操作")
+    x19_json = {
+        "list": x19_version_list,
+        "update_notice": x19_update_notice_json
+    }
+    with open("output/x19.json", "w", encoding="utf-8") as f:
+        json.dump(x19_json, f, ensure_ascii=False, indent=4)
+
+# 开发者启动器
+mcs_version_list = mcw_mccn_lib.get_mcs_versions()
+mcs_version = mcs_version_list[-1]
+mcs_version_parts = mcs_version.split(".")
+mcs_update_notice_raw = mcw_mccn_lib.get_mcs_notice(f"{mcs_version_parts[0]}.{mcs_version_parts[1]}.{mcs_version_parts[2]}")
+mcs_update_notice_json = parse_x19_notice(mcs_update_notice_raw)
+
+mcs_updated = []
+mcs_notice_removed = []
+mcs_notice_added = []
+mcs_notice_updated = False
+mcs_pkg_dates = []
+
+if is_file_exists("mcs.json"):
+    with open("output/mcs.json", "r", encoding="utf-8") as f:
+        mcs_json = json.load(f)
+    
+    mcs_updated = [v for v in reversed(mcs_version_list) if v not in mcs_json["list"]]
+    mcs_notice_removed = [item for item in mcs_json["update_notice"] if item not in mcs_update_notice_json]
+    mcs_notice_added = [item for item in mcs_update_notice_json if item not in mcs_json["update_notice"]]
+
+    if mcs_notice_removed or mcs_notice_added:
+        print("发现开发者启动器更新公告更新")
+        if mcs_notice_removed:
+            print("上一更新公告移除了：")
+            for item in mcs_notice_removed:
+                print("    " + item)
+        if mcs_notice_added:
+            print("当前更新公告添加了：")
+            for item in mcs_notice_added:
+                print("    " + item)
+        mcs_json["update_notice"] = mcs_update_notice_json
+        mcs_notice_updated = True
+    
+    if mcs_updated:
+        print("发现开发者启动器更新")
+        mcs_json["list"] = mcs_version_list
+        mcs_pkg_dates = mcw_mccn_lib.get_mcs_pkgtimes(mcs_updated)
+
+        first_new_idx = mcs_version_list.index(mcs_updated[0])
+        prev_version = mcs_version_list[first_new_idx - 1]
+        mcs_updated.insert(0, prev_version)
+        mcs_updated.append("")
+        mcs_pkg_dates.insert(0, "")
+        mcs_pkg_dates.append("")
+
+        for idx, (v, t) in enumerate(zip(mcs_updated, mcs_pkg_dates)):
+            if t == "":
+                continue
+
+            print(f"⭐ 创建版本页面：{get_edit_url(f'中国版:开发者启动器{v}')}")
+            print("内容为：")
+            print("{{Infobox version")
+            print(f"|title={v}")
+            print(f"|version={v}")
+            print("|edition=中国版开发者启动器")
+            print(f"|package_date={t}")
+            print(f"|date={release_date}")
+            print(f"|prev={mcs_updated[idx - 1]}")
+            print(f"|next={mcs_updated[idx + 1]}")
+            print("}}")
+            print(f"'''{v}'''是[[中国版开发者启动器]]的一次更新，发布于{release_date}。")
+            print("")
+            if mcs_notice_updated:
+                print("== 更新内容 ==")
+                for item in mcs_update_notice_json:
+                    print(item)
+                print("")
+            print("== 导航 ==")
+            print("{{Navbox China Edition versions|开发者启动器}}")
+        
+        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+        print(f"⭐ 在上一版本页面的next参数中填写{mcs_updated[1]}：{get_edit_url(f'中国版:开发者启动器{mcs_updated[0]}', 0)}")
+
+        print(f"⭐ 编辑开发者启动器版本记录：{get_edit_url('中国版:开发者启动器版本记录', 1)}")
+        print("内容为：")
+        for v, t in zip(mcs_updated, mcs_pkg_dates):
+            if t == "":
+                continue
+            print("|-")
+            print(f"| [[MCCN:开发者启动器{v}|{v}]]")
+            print(f"| {t}")
+            print(f"| {release_date}")
+        
+        print(f"⭐ 编辑版本导航：{get_edit_url('Template:Navbox China Edition versions')}")
+        print("内容为：")
+        for v, t in zip(mcs_updated, mcs_pkg_dates):
+            if t == "":
+                continue
+            print(f"* [[MCCN:开发者启动器{v}|{v}]]")
+        
+    if not mcs_updated and not mcs_notice_updated:
+        print("没有发现开发者启动器更新")
+    else:
+        with open("output/mcs.json", "w", encoding="utf-8") as f:
+            json.dump(mcs_json, f, ensure_ascii=False, indent=4)
+        print("已保存更新内容至本地")
+
+else:
+    print("本地没有开发者启动器信息，仅做保存操作")
+    mcs_json = {
+        "list": mcs_version_list,
+        "update_notice": mcs_update_notice_json
+    }
+    with open("output/mcs.json", "w", encoding="utf-8") as f:
+        json.dump(mcs_json, f, ensure_ascii=False, indent=4)
