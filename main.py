@@ -3,12 +3,14 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import zipfile
 
+import py7zr
 import requests
 
 import g79_notice_parse
 import g79_version_row
-import mcw_mccn_lib
+import mccn_version_lib
 
 
 def is_file_exists(filename):  # 判断文件是否存在
@@ -18,6 +20,37 @@ def is_file_exists(filename):  # 判断文件是否存在
     
     file_path = dir / filename
     return file_path.exists()
+
+
+def get_zip_modify_time(filename):  # 获取压缩包修改时间
+    dir = Path("cache")
+    file_path = dir / filename
+    latest_time = None
+
+    if file_path.endswith(".zip") or file_path.endswith(".apk"):
+        try:
+            with zipfile.ZipFile(file_path, 'r') as z:
+                for info in z.infolist():
+                    dt = datetime.datetime(*info.date_time)
+                    if latest_time is None or dt > latest_time:
+                        latest_time = dt
+            return f"{latest_time.year}年{latest_time.month}月{latest_time.day}日"
+        except Exception as e:
+            print(f"解析ZIP文件失败：{e}")
+            return "&ndash;"
+    
+    elif file_path.endswith(".7z"):
+        try:
+            with py7zr.SevenZipFile(file_path, 'r') as z:
+                for file_info in z.files:
+                    mtime = file_info.lastwritetime.totimestamp()
+                    if latest_time is None or mtime > latest_time:
+                        latest_time = mtime
+            latest_time = datetime.datetime.fromtimestamp(latest_time)
+            return f"{latest_time.year}年{latest_time.month}月{latest_time.day}日"
+        except Exception as e:
+            print(f"解析7z文件失败：{e}")
+            return "&ndash;"
 
 
 def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
@@ -121,13 +154,13 @@ PB_PATH = "D:/appfiles/FeverGames Apps"
 release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
 
 # 手游版/基岩互通版
-g79_update_notice_raw = mcw_mccn_lib.get_g79_notice()
+g79_update_notice_raw = mccn_version_lib.get_g79_notice()
 g79_update_notice_json = g79_notice_parse.notice_to_json(g79_update_notice_raw)
 g79_main_version_full = get_g79_last_full_main_version()
 g79_main_version = get_g79_last_main_version(g79_main_version_full)
 g79_main_version_top = get_version_top(g79_main_version)
-g79_android_list, g79_ios_list = mcw_mccn_lib.get_g79_list()
-x19_pb_version_code = mcw_mccn_lib.get_x19_pb_code()
+g79_android_list, g79_ios_list = mccn_version_lib.get_g79_list()
+x19_pb_version_code = mccn_version_lib.get_x19_pb_code()
 
 g79_notice_updated = False
 g79_main_version_updated = False
@@ -218,12 +251,14 @@ if is_file_exists("g79.json"):
 
         if android_updated:
             for v in android_updated:
-                mtime = mcw_mccn_lib.get_g79_pkgtime("android", v)
+                mccn_version_lib.get_g79_pkg("android", v)
+                mtime = get_zip_modify_time(f"android_{v}.zip")
                 android_pkg_dates.append(mtime)
 
         if ios_updated:
             for v in ios_updated:
-                mtime = mcw_mccn_lib.get_g79_pkgtime("ios", v)
+                mccn_version_lib.get_g79_pkg("ios", v)
+                mtime = get_zip_modify_time(f"ios_{v}.zip")
                 ios_pkg_dates.append(mtime)
         
         if android_updated or ios_updated or pb_updated:
@@ -340,7 +375,8 @@ if android_dev_updated != "":
     elif g79_android_dev_type == "":
         g79_android_dev_type = "&ndash;"
     
-    android_dev_pkgdate = mcw_mccn_lib.get_zip_modify_time(g79_android_dev, android_dev=True)
+    mccn_version_lib.get_zip(g79_android_dev, android_dev=True)
+    android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{g79_android_dev}.apk")
     
     print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录')}")
     print("内容为：")
@@ -364,7 +400,8 @@ if x19_pb_dev_updated != "":
         print("基岩互通版开发者测试版版本号解析失败")
         x19_pb_dev_version = input("填写当前的基岩互通版开发者测试版版本号：").strip()
     
-    x19_pb_dev_pkgdate = mcw_mccn_lib.get_zip_modify_time(x19_pb_dev_url)
+    mccn_version_lib.get_zip(x19_pb_dev_url)
+    x19_pb_dev_pkgdate = get_zip_modify_time(x19_pb_dev_url.split("/")[-1])
     
     print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录')}")
     print("内容为：")
@@ -377,11 +414,11 @@ if x19_pb_dev_updated != "":
     print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
 
 # Java经典版
-x19_version_list = mcw_mccn_lib.get_x19_versions()
+x19_version_list = mccn_version_lib.get_x19_versions()
 x19_last_version = x19_version_list[-1]
 x19_version_parts = x19_last_version.split(".")
 x19_main_version = f"{x19_version_parts[0]}.{x19_version_parts[1]}.0"  # 期待Java经典版版本体系重构
-x19_update_notice_raw = mcw_mccn_lib.get_x19_notice(f"{x19_version_parts[0]}.{x19_version_parts[1]}.{x19_version_parts[2]}")
+x19_update_notice_raw = mccn_version_lib.get_x19_notice(f"{x19_version_parts[0]}.{x19_version_parts[1]}.{x19_version_parts[2]}")
 x19_update_notice_json = parse_x19_notice(x19_update_notice_raw)
 
 x19_updated = []
@@ -414,7 +451,11 @@ if is_file_exists("x19.json"):
     if x19_updated:
         print("发现Java经典版更新")
         x19_json["list"] = x19_version_list
-        x19_pkg_dates = mcw_mccn_lib.get_x19_pkgtimes(x19_updated)
+        mccn_version_lib.get_x19_pkgs(x19_updated)
+        x19_pkg_dates = []
+        for v in x19_updated:
+            mtime = get_zip_modify_time(f"x19_{v}.7z")
+            x19_pkg_dates.append(mtime)
 
         print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:端游版{x19_main_version}')}")
         print("内容为：")
@@ -476,10 +517,10 @@ else:
         json.dump(x19_json, f, ensure_ascii=False, indent=4)
 
 # 开发者启动器
-mcs_version_list = mcw_mccn_lib.get_mcs_versions()
+mcs_version_list = mccn_version_lib.get_mcs_versions()
 mcs_version = mcs_version_list[-1]
 mcs_version_parts = mcs_version.split(".")
-mcs_update_notice_raw = mcw_mccn_lib.get_mcs_notice(f"{mcs_version_parts[0]}.{mcs_version_parts[1]}.{mcs_version_parts[2]}")
+mcs_update_notice_raw = mccn_version_lib.get_mcs_notice(f"{mcs_version_parts[0]}.{mcs_version_parts[1]}.{mcs_version_parts[2]}")
 mcs_update_notice_json = parse_x19_notice(mcs_update_notice_raw)
 
 mcs_updated = []
@@ -512,7 +553,11 @@ if is_file_exists("mcs.json"):
     if mcs_updated:
         print("发现开发者启动器更新")
         mcs_json["list"] = mcs_version_list
-        mcs_pkg_dates = mcw_mccn_lib.get_mcs_pkgtimes(mcs_updated)
+        mccn_version_lib.get_mcs_pkgs(mcs_updated)
+        mcs_pkg_dates = []
+        for v in mcs_updated:
+            mtime = get_zip_modify_time(f"mcs_{v}.7z")
+            mcs_pkg_dates.append(mtime)
 
         first_new_idx = mcs_version_list.index(mcs_updated[0])
         prev_version = mcs_version_list[first_new_idx - 1]
