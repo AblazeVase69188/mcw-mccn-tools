@@ -27,7 +27,7 @@ def get_zip_modify_time(filename):  # 获取压缩包修改时间
     file_path = dir / filename
     latest_time = None
 
-    if file_path.endswith(".zip") or file_path.endswith(".apk"):
+    if file_path.suffix in [".zip", ".apk"]:
         try:
             with zipfile.ZipFile(file_path, 'r') as z:
                 for info in z.infolist():
@@ -39,7 +39,7 @@ def get_zip_modify_time(filename):  # 获取压缩包修改时间
             print(f"解析ZIP文件失败：{e}")
             return "&ndash;"
     
-    elif file_path.endswith(".7z"):
+    elif file_path.suffix == ".7z":
         try:
             with py7zr.SevenZipFile(file_path, 'r') as z:
                 for file_info in z.files:
