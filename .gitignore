@@ -4,3 +4,4 @@ test.py
 __pycache__/
 webapp/
 .git_old/
+config.toml

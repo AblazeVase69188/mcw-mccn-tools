@@ -1,0 +1,5 @@
+# 向MediaWiki API发送请求时使用的UA
+user_agent = ""
+
+# 发烧平台游戏安装路径
+fever_path = "D:/path/to/FeverGames Apps"

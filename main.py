@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 import zipfile
 
 import py7zr
@@ -148,7 +149,18 @@ def format_x19_notice(notice_line):
     return "* " + notice_line
 
 
-PB_PATH = "D:/appfiles/FeverGames Apps"
+try:
+    with open("config.toml", "rb") as f:
+        config = tomllib.load(f)
+except (tomllib.TOMLDecodeError, OSError) as e:
+    print(f"配置文件解析失败：{e}")
+    print("请检查config.toml是否正确配置")
+    sys.exit(1)
+
+user_agent = config["user_agent"]
+fever_path = config["fever_path"]
+pb_exe_path = Path(fever_path) / "MCBedrock" / "Minecraft.Windows.exe"
+pb_manifest_path = Path(fever_path) / "MCBedrock" / "data" / "manifest"
 
 release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
 
@@ -203,10 +215,10 @@ if is_file_exists("g79.json"):
     else:
         if pb_updated:
             print("正在启动基岩互通版")
-            subprocess.Popen([PB_PATH + "/MCBedrock/Minecraft.Windows.exe"])
+            subprocess.Popen([str(pb_exe_path)])
             print("基岩互通版版本号需要打开游戏自己读取，补丁版本号可自动读取")
             x19_pb_version = input("填写基岩互通版版本号：").strip()
-            with open(PB_PATH + "/MCBedrock/data/manifest", "r", encoding="utf-8") as f:
+            with open(pb_manifest_path, "r", encoding="utf-8") as f:
                 x19_pb_manifest = json.load(f)
             x19_pb_patch_version = x19_pb_manifest["version"]
             if g79_json["pb_version"] != x19_pb_version:
