@@ -55,8 +55,8 @@ def get_zip_modify_time(filename):  # 获取压缩包修改时间
 
 def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
     if not isinstance(section, int) or section < 0:
-        return WIKI_BASE_URL + requests.utils.quote(page_name) + "?action=edit"
-    return WIKI_BASE_URL + requests.utils.quote(page_name) + f"?action=edit&section={section}"
+        return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + "?action=edit"
+    return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + f"?action=edit&section={section}"
 
 
 def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
@@ -148,7 +148,6 @@ def format_x19_notice(notice_line):
     return "* " + notice_line
 
 
-WIKI_BASE_URL = "https://zh.minecraft.wiki/w/"
 PB_PATH = "D:/appfiles/FeverGames Apps"
 
 release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
@@ -212,7 +211,7 @@ if is_file_exists("g79.json"):
             x19_pb_patch_version = x19_pb_manifest["version"]
             if g79_json["pb_version"] != x19_pb_version:
                 pb_version_updated = True
-            g79_json["pb_version"] = x19_pb_version
+                g79_json["pb_version"] = x19_pb_version
 
             x19_pb_top = get_version_top(x19_pb_version)
             if x19_pb_top > g79_main_version_top:
@@ -287,7 +286,10 @@ if is_file_exists("g79.json"):
                     print("|-")
                     print(f"| {row['android']}")
                     print(f"| {row['ios']}")
-                    print(f"| {row['x19_base']}")
+                    if pb_version_updated or row['x19_base'] == "&ndash;":
+                        print(f"| {row['x19_base']}")
+                    else:
+                        print(f"| rowspan=\"2\" | {row['x19_base']}")
                     print(f"| {row['x19_patch']}")
                     print(f"| {row['pack_date']}")
                     print(f"| {release_date}")
@@ -325,7 +327,10 @@ if is_file_exists("g79.json"):
                     print("|-")
                     print(f"| {row['android']}")
                     print(f"| {row['ios']}")
-                    print(f"| {row['x19_base']}")
+                    if pb_version_updated or row['x19_base'] == "&ndash;":
+                        print(f"| {row['x19_base']}")
+                    else:
+                        print(f"| rowspan=\"2\" | {row['x19_base']}")
                     print(f"| {row['x19_patch']}")
                     print(f"| {row['pack_date']}")
                     print(f"| {release_date}")
@@ -364,31 +369,45 @@ else:
         json.dump(g79_json, f, ensure_ascii=False, indent=4)
 
 # 手游版开发者测试版
-android_dev_updated = input("要生成Android开发者测试版信息，请输入文本：")
-if android_dev_updated != "":
-    g79_android_dev = input("填写当前的Android开发者测试版版本号：").strip()
-    g79_android_dev_type = input("填写开发者测试版类型（beta/stable）：")
-    if g79_android_dev_type in ["1", "b", "beta"]:
-        g79_android_dev_type = "beta"
-    elif g79_android_dev_type in ["2", "s", "stable"]:
-        g79_android_dev_type = "stable"
-    elif g79_android_dev_type == "":
-        g79_android_dev_type = "&ndash;"
-    
-    mccn_version_lib.get_zip(g79_android_dev, android_dev=True)
-    android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{g79_android_dev}.apk")
-    
-    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录')}")
-    print("内容为：")
-    print("|-")
-    print(f"| {{{{text anchor|{g79_android_dev}}}}}")
-    print(f"| {g79_android_dev_type}")
-    print(f"| {android_dev_pkgdate}")
-    print(f"| {release_date}")
-    print("| &ndash;")
+android_dev_version = mccn_version_lib.get_android_dev_version()
+if is_file_exists("g79_dev.json"):
+    with open("output/g79_dev.json", "r", encoding="utf-8") as f:
+        g79_dev_json = json.load(f)
 
-    print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+    if g79_dev_json["android_dev_version"] != android_dev_version:
+        print("发现Android开发者测试版更新")
+        g79_dev_json["android_dev_version"] = android_dev_version
+        android_dev_type = mccn_version_lib.get_android_dev_type()
 
+        mccn_version_lib.get_zip(android_dev_version, android_dev=True)
+        android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{android_dev_version}.apk")
+        
+        print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录')}")
+        print("内容为：")
+        print("|-")
+        print(f"| {{{{text anchor|{android_dev_version}}}}}")
+        print(f"| {android_dev_type}")
+        print(f"| {android_dev_pkgdate}")
+        print(f"| {release_date}")
+        print("| &ndash;")
+
+        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+        with open("output/g79_dev.json", "w", encoding="utf-8") as f:
+            json.dump(g79_dev_json, f, ensure_ascii=False, indent=4)
+
+    else:
+        print("没有发现Android开发者测试版更新")
+
+else:
+    print("本地没有Android开发者测试版信息，仅做保存操作")
+    g79_dev_json = {
+        "android_dev_version": android_dev_version
+    }
+    with open("output/g79_dev.json", "w", encoding="utf-8") as f:
+        json.dump(g79_dev_json, f, ensure_ascii=False, indent=4)
+
+# 未来可能会做自动获取下载链接的功能
 x19_pb_dev_updated = input("要生成基岩互通版开发者测试版信息，请输入文本：")
 if x19_pb_dev_updated != "":
     x19_pb_dev_url = input("填写当前的基岩互通版开发者测试版下载链接：").strip()
