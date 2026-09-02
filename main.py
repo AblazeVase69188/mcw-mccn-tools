@@ -54,10 +54,47 @@ def get_zip_modify_time(filename):  # 获取压缩包修改时间
             return "&ndash;"
 
 
+def mcw_api(extra_params):  # 调用中文Minecraft Wiki MediaWiki API
+    if session is None:
+        return None
+    params = {
+        "format": "json",
+        "formatversion": 2
+    }
+    params.update(extra_params)
+    response = session.get("https://zh.minecraft.wiki/api.php", params=params)
+    response.raise_for_status()
+    return response.json()
+
+
+def get_section_index_by_name(page_name, section_name):  # 获取Wiki页面段落的索引
+    params = {
+        "action": "parse",
+        "page": page_name,
+        "prop": "sections"
+    }
+    try:
+        section_data = mcw_api(params)
+    except Exception as e:
+        print(f"获取Wiki页面段落信息失败：{e}")
+        return -1
+    if not section_data:
+        return -1
+    sections = section_data["parse"]["sections"]
+    for section in sections:
+        if section["anchor"] == section_name:
+            return section["index"]
+    return -1
+
+
 def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
-    if not isinstance(section, int) or section < 0:
-        return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + "?action=edit"
-    return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + f"?action=edit&section={section}"
+    if isinstance(section, int) and section >= 0:
+        return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + f"?action=edit&section={section}"
+    if isinstance(section, str):
+        section = get_section_index_by_name(page_name, section)
+        if section >= 0:
+            return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + f"?action=edit&section={section}"
+    return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + "?action=edit"
 
 
 def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
@@ -158,6 +195,12 @@ except (tomllib.TOMLDecodeError, OSError) as e:
     sys.exit(1)
 
 user_agent = config["user_agent"]
+session = requests.Session()
+session.headers.update({"User-Agent": user_agent})
+if not user_agent:
+    print("未配置UA，部分与Wiki有关的功能可能受限")
+    session = None
+
 fever_path = config["fever_path"]
 pb_exe_path = Path(fever_path) / "MCBedrock" / "Minecraft.Windows.exe"
 pb_manifest_path = Path(fever_path) / "MCBedrock" / "data" / "manifest"
@@ -278,7 +321,7 @@ if is_file_exists("g79.json"):
             g79_version_history_vanchor, mobile_versions = add_vanchor(g79_version_history)
 
             if g79_preview_version_history:
-                print(f"⭐ 编辑热更新段落（抢先体验版）：{get_edit_url(f'中国版:手游版{g79_preview_version_top}.0')}")
+                print(f"⭐ 编辑热更新段落（抢先体验版）：{get_edit_url(f'中国版:手游版{g79_preview_version_top}.0', '热更新')}")
                 print("内容为：")
                 for row in g79_preview_version_history_vanchor:
                     print("|-")
@@ -292,7 +335,7 @@ if is_file_exists("g79.json"):
                     print(f"⭐ 重定向页面（抢先体验版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_preview_version_top}.0#{v}]]")
 
             if g79_version_history:
-                print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}')}")
+                print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}', '热更新')}")
                 print("内容为：")
                 for row in g79_version_history_vanchor:
                     print("|-")
@@ -348,7 +391,7 @@ if is_file_exists("g79.json"):
                     print(f"| {release_date}")
 
         elif g79_notice_updated:
-            print(f"（可能需要）⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}')}")
+            print(f"（可能需要）⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}', '热更新')}")
 
         if g79_main_version_updated:
             print(f"⭐ 重定向页面：{get_edit_url(f'中国版:手游版{g79_main_version_full}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}]]")
@@ -394,7 +437,7 @@ if is_file_exists("g79_dev.json"):
         mccn_version_lib.get_zip(android_dev_version, android_dev=True)
         android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{android_dev_version}.apk")
         
-        print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录')}")
+        print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录', 'Android')}")
         print("内容为：")
         print("|-")
         print(f"| {{{{text anchor|{android_dev_version}}}}}")
@@ -434,7 +477,7 @@ if x19_pb_dev_updated != "":
     mccn_version_lib.get_zip(x19_pb_dev_url)
     x19_pb_dev_pkgdate = get_zip_modify_time(x19_pb_dev_url.split("/")[-1])
     
-    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录')}")
+    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录', '开发者测试版')}")
     print("内容为：")
     print("|-")
     print(f"| {{{{text anchor|{x19_pb_dev_version}}}}}")
@@ -488,7 +531,7 @@ if is_file_exists("x19.json"):
             mtime = get_zip_modify_time(f"x19_{v}.7z")
             x19_pkg_dates.append(mtime)
 
-        print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:端游版{x19_main_version}')}")
+        print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:端游版{x19_main_version}', '热更新')}")
         print("内容为：")
         if len(x19_updated) == 1:
             print("|-")
