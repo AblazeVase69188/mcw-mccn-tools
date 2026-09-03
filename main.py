@@ -14,6 +14,9 @@ import g79_version_row
 import mccn_version_lib
 
 
+MCCN_VERSION_KEYS = ("china-win", "china-win-be", "china-win-be-dev", "china-android", "china-android-pre", "china-android-dev", "china-ios", "china-mac", "china-ios-dev", "china-studio")
+
+
 def is_file_exists(filename):  # 判断文件是否存在
     dir = Path("output")
     if not dir.exists():
@@ -83,7 +86,7 @@ def get_section_index_by_name(page_name, section_name):  # 获取Wiki页面段�
     sections = section_data["parse"]["sections"]
     for section in sections:
         if section["anchor"] == section_name:
-            return section["index"]
+            return int(section["index"])
     return -1
 
 
@@ -102,7 +105,9 @@ def get_page_wikitext(page_name):  # 获取Wiki页面源代码
         "action": "query",
         "prop": "revisions",
         "titles": page_name,
-        "rvprop": "content"
+        "rvprop": "content",
+        "rvslots": "main",
+        "rvcontentformat-main": "text/x-wiki"
     }
     try:
         page_data = mcw_api(params)
@@ -111,11 +116,41 @@ def get_page_wikitext(page_name):  # 获取Wiki页面源代码
         return None
     if not page_data:
         return None
-    return page_data["query"]["pages"][0]["revisions"][0]["content"]
+    return page_data["query"]["pages"][0]["revisions"][0]["slots"]["main"]["content"]
 
 
 def get_mcw_mccn_version_info():  # 获取Wiki上的中国版版本信息
     version_template = get_page_wikitext("Template:Version")
+    if not version_template:
+        return None
+
+    lines = version_template.splitlines()
+    mccn_version_info = {}
+    start_idx = None
+    for i, line in enumerate(lines):
+        if line.strip().replace(" ", "").startswith("|china-win="):
+            start_idx = i
+            break
+
+    if start_idx is None:
+        print("Wiki版本号记录格式有误，请手工更新")
+        return None
+    
+    for i in range(start_idx, start_idx + len(MCCN_VERSION_KEYS)):
+        line = lines[i].strip().replace(" ", "")
+        if "=" not in line or len(line.split("=")) != 2:
+            print("Wiki版本号记录格式有误，请手工更新")
+            return None
+
+        key, value = line.split("=")
+        key = key[1:]
+        if key not in MCCN_VERSION_KEYS:
+            print("Wiki版本号记录格式有误，请手工更新")
+            return None
+
+        mccn_version_info[key] = value
+
+    return mccn_version_info
 
 
 def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
@@ -134,6 +169,14 @@ def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定
                     mobile_versions.add(v)
 
     return new_rows, mobile_versions
+
+
+def get_latest_version_from_rows(rows, key):  # 获取指定平台最新版本号
+    for row in rows or []:
+        v = row.get(key)
+        if v and v != "&ndash;":
+            return v
+    return ""
 
 
 def get_g79_last_full_main_version():  # 获取手游版最新主版本
@@ -391,9 +434,6 @@ if is_file_exists("g79.json"):
                 for v in x19_pb_versions:
                     print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
 
-            # 未来可能会做输出具体内容的功能
-            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
-
             if g79_preview_version_history or g79_version_history:
                 print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
                 print("内容为：")
@@ -493,8 +533,6 @@ if is_file_exists("g79_dev.json"):
             print(f"| {release_date}")
             print("| &ndash;")
 
-            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
-
         if x19_pb_dev_updated:
             mccn_version_lib.get_zip(x19_pb_dev_url)
             x19_pb_dev_pkgdate = get_zip_modify_time(x19_pb_dev_url.split("/")[-1])
@@ -507,13 +545,13 @@ if is_file_exists("g79_dev.json"):
             print(f"| {release_date}")
             print("| &ndash;")
 
-            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
-
         with open("output/g79_dev.json", "w", encoding="utf-8") as f:
             json.dump(g79_dev_json, f, ensure_ascii=False, indent=4)
 
 else:
     print("本地没有手游版开发者测试版信息，仅做保存操作")
+    x19_pb_dev_url = input("填写基岩互通版开发者测试版下载链接，不要留空：").strip()
+    x19_pb_dev_version = get_x19_pb_dev_version_by_url(x19_pb_dev_url)
     g79_dev_json = {
         "android_dev_version": android_dev_version,
         "x19_pb_dev_version": x19_pb_dev_version
@@ -591,8 +629,6 @@ if is_file_exists("x19.json"):
         for v in x19_updated:
             print(f"⭐ 重定向页面：{get_edit_url(f'中国版:Java经典版{v}')}，内容为：#REDIRECT [[中国版:端游版{x19_main_version}#{v}]]")
 
-        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
-
         print(f"⭐ 编辑Java经典版版本记录（热更新）：{get_edit_url('中国版:Java经典版版本记录/热更新', 1)}")
         print("内容为：")
         if len(x19_updated) == 1:
@@ -626,8 +662,8 @@ else:
 
 # 开发者启动器
 mcs_version_list = mccn_version_lib.get_mcs_versions()
-mcs_version = mcs_version_list[-1]
-mcs_version_parts = mcs_version.split(".")
+mcs_last_version = mcs_version_list[-1]
+mcs_version_parts = mcs_last_version.split(".")
 mcs_update_notice_raw = mccn_version_lib.get_mcs_notice(f"{mcs_version_parts[0]}.{mcs_version_parts[1]}.{mcs_version_parts[2]}")
 mcs_update_notice_json = parse_x19_notice(mcs_update_notice_raw)
 
@@ -698,8 +734,6 @@ if is_file_exists("mcs.json"):
                 print("")
             print("== 导航 ==")
             print("{{Navbox China Edition versions|开发者启动器}}")
-        
-        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
 
         print(f"⭐ 在上一版本页面的next参数中填写{mcs_updated[1]}：{get_edit_url(f'中国版:开发者启动器{mcs_updated[0]}', 0)}")
 
@@ -735,3 +769,45 @@ else:
     }
     with open("output/mcs.json", "w", encoding="utf-8") as f:
         json.dump(mcs_json, f, ensure_ascii=False, indent=4)
+
+# Template:Version汇总输出
+if android_updated or ios_updated or pb_updated or android_dev_updated or x19_pb_dev_updated or x19_updated or mcs_updated:
+    print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+    mcw_mccn_version_info = get_mcw_mccn_version_info()
+    if mcw_mccn_version_info:
+        print("内容为：")
+
+        if x19_updated:
+            mcw_mccn_version_info["china-win"] = x19_last_version
+
+        if pb_updated:
+            mcw_mccn_version_info["china-win-be"] = x19_pb_patch_version
+
+        if x19_pb_dev_updated:
+            mcw_mccn_version_info["china-win-be-dev"] = x19_pb_dev_version
+
+        if android_updated:
+            android_last_version = get_latest_version_from_rows(g79_version_history, "android")
+            if android_last_version:
+                mcw_mccn_version_info["china-android"] = android_last_version
+            android_pre_last_version = get_latest_version_from_rows(g79_preview_version_history, "android")
+            mcw_mccn_version_info["china-android-pre"] = android_pre_last_version
+
+        if android_dev_updated:
+            mcw_mccn_version_info["china-android-dev"] = android_dev_version
+
+        if ios_updated:
+            ios_last_version = get_latest_version_from_rows(g79_version_history, "ios")
+            if ios_last_version:
+                mcw_mccn_version_info["china-ios"] = ios_last_version
+                mcw_mccn_version_info["china-mac"] = ios_last_version
+
+        if mcs_updated:
+            mcw_mccn_version_info["china-studio"] = mcs_last_version
+
+        for key in MCCN_VERSION_KEYS:
+            value = mcw_mccn_version_info[key]
+            if value:
+                print(f"| {key} = {value}")
+            else:
+                print(f"| {key} =")
