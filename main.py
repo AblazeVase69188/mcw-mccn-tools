@@ -97,6 +97,27 @@ def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
     return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + "?action=edit"
 
 
+def get_page_wikitext(page_name):  # 获取Wiki页面源代码
+    params = {
+        "action": "query",
+        "prop": "revisions",
+        "titles": page_name,
+        "rvprop": "content"
+    }
+    try:
+        page_data = mcw_api(params)
+    except Exception as e:
+        print(f"获取Wiki页面源代码失败：{e}")
+        return None
+    if not page_data:
+        return None
+    return page_data["query"]["pages"][0]["revisions"][0]["content"]
+
+
+def get_mcw_mccn_version_info():  # 获取Wiki上的中国版版本信息
+    version_template = get_page_wikitext("Template:Version")
+
+
 def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
     new_rows = [row.copy() for row in rows]
     seen_versions = set()
@@ -158,6 +179,16 @@ def get_g79_last_main_version(full_version):  # 获取手游版最新主版本�
 def get_version_top(version):  # 获取版本号前2位（元组）
     parts = version.split(".")
     return (int(parts[0]), int(parts[1]))
+
+
+def get_x19_pb_dev_version_by_url(url):  # 解析下载链接获取基岩互通版开发者测试版版本号
+    start_idx = url.rfind("_")
+    end_idx = url.rfind(".zip")
+    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+        return url[start_idx + 1:end_idx]
+    else:
+        print("基岩互通版开发者测试版版本号解析失败")
+        return input("填写当前的基岩互通版开发者测试版版本号：").strip()
 
 
 def parse_x19_notice(notice_raw):
@@ -424,7 +455,12 @@ else:
         json.dump(g79_json, f, ensure_ascii=False, indent=4)
 
 # 手游版开发者测试版
+# 基岩互通版自动检测需要登录。未来可能会做自动获取下载链接的功能
 android_dev_version = mccn_version_lib.get_android_dev_version()
+x19_pb_dev_url = input("填写基岩互通版开发者测试版下载链接（可留空，视为未更新）：").strip()
+x19_pb_dev_version = get_x19_pb_dev_version_by_url(x19_pb_dev_url) if x19_pb_dev_url else None
+android_dev_updated = False
+x19_pb_dev_updated = False
 if is_file_exists("g79_dev.json"):
     with open("output/g79_dev.json", "r", encoding="utf-8") as f:
         g79_dev_json = json.load(f)
@@ -432,60 +468,58 @@ if is_file_exists("g79_dev.json"):
     if g79_dev_json["android_dev_version"] != android_dev_version:
         print("发现Android开发者测试版更新")
         g79_dev_json["android_dev_version"] = android_dev_version
-        android_dev_type = mccn_version_lib.get_android_dev_type()
+        android_dev_updated = True
 
-        mccn_version_lib.get_zip(android_dev_version, android_dev=True)
-        android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{android_dev_version}.apk")
-        
-        print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录', 'Android')}")
-        print("内容为：")
-        print("|-")
-        print(f"| {{{{text anchor|{android_dev_version}}}}}")
-        print(f"| {android_dev_type}")
-        print(f"| {android_dev_pkgdate}")
-        print(f"| {release_date}")
-        print("| &ndash;")
+    if x19_pb_dev_version and g79_dev_json["x19_pb_dev_version"] != x19_pb_dev_version:
+        print("发现基岩互通版开发者测试版更新")
+        g79_dev_json["x19_pb_dev_version"] = x19_pb_dev_version
+        x19_pb_dev_updated = True
 
-        print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+    if not android_dev_updated and not x19_pb_dev_updated:
+        print("没有发现手游版开发者测试版更新")
+
+    else:
+        if android_dev_updated:
+            android_dev_type = mccn_version_lib.get_android_dev_type()
+            mccn_version_lib.get_zip(android_dev_version, android_dev=True)
+            android_dev_pkgdate = get_zip_modify_time(f"dev_launcher_{android_dev_version}.apk")
+            
+            print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:手游版版本记录', 'Android')}")
+            print("内容为：")
+            print("|-")
+            print(f"| {{{{text anchor|{android_dev_version}}}}}")
+            print(f"| {android_dev_type}")
+            print(f"| {android_dev_pkgdate}")
+            print(f"| {release_date}")
+            print("| &ndash;")
+
+            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
+
+        if x19_pb_dev_updated:
+            mccn_version_lib.get_zip(x19_pb_dev_url)
+            x19_pb_dev_pkgdate = get_zip_modify_time(x19_pb_dev_url.split("/")[-1])
+            
+            print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录', '开发者测试版')}")
+            print("内容为：")
+            print("|-")
+            print(f"| {{{{text anchor|{x19_pb_dev_version}}}}}")
+            print(f"| {x19_pb_dev_pkgdate}")
+            print(f"| {release_date}")
+            print("| &ndash;")
+
+            print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
 
         with open("output/g79_dev.json", "w", encoding="utf-8") as f:
             json.dump(g79_dev_json, f, ensure_ascii=False, indent=4)
 
-    else:
-        print("没有发现Android开发者测试版更新")
-
 else:
-    print("本地没有Android开发者测试版信息，仅做保存操作")
+    print("本地没有手游版开发者测试版信息，仅做保存操作")
     g79_dev_json = {
-        "android_dev_version": android_dev_version
+        "android_dev_version": android_dev_version,
+        "x19_pb_dev_version": x19_pb_dev_version
     }
     with open("output/g79_dev.json", "w", encoding="utf-8") as f:
         json.dump(g79_dev_json, f, ensure_ascii=False, indent=4)
-
-# 未来可能会做自动获取下载链接的功能
-x19_pb_dev_updated = input("要生成基岩互通版开发者测试版信息，请输入文本：")
-if x19_pb_dev_updated != "":
-    x19_pb_dev_url = input("填写当前的基岩互通版开发者测试版下载链接：").strip()
-    start_idx = x19_pb_dev_url.rfind("_")
-    end_idx = x19_pb_dev_url.rfind(".zip")
-    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-        x19_pb_dev_version = x19_pb_dev_url[start_idx + 1:end_idx]
-    else:
-        print("基岩互通版开发者测试版版本号解析失败")
-        x19_pb_dev_version = input("填写当前的基岩互通版开发者测试版版本号：").strip()
-    
-    mccn_version_lib.get_zip(x19_pb_dev_url)
-    x19_pb_dev_pkgdate = get_zip_modify_time(x19_pb_dev_url.split("/")[-1])
-    
-    print(f"⭐ 编辑开发者测试版段落：{get_edit_url('中国版:基岩互通版版本记录', '开发者测试版')}")
-    print("内容为：")
-    print("|-")
-    print(f"| {{{{text anchor|{x19_pb_dev_version}}}}}")
-    print(f"| {x19_pb_dev_pkgdate}")
-    print(f"| {release_date}")
-    print("| &ndash;")
-
-    print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
 
 # Java经典版
 x19_version_list = mccn_version_lib.get_x19_versions()
