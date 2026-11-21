@@ -96,7 +96,7 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
             for i in range(1, m + 1):
                 for j in range(1, min(i, n) + 1):
                     dp[i][j] = min(
-                        dp[i - 1][j],                                              # 跳过较大侧第 i 项
+                        dp[i - 1][j],  # 跳过较大侧第 i 项
                         dp[i - 1][j - 1] + abs(a_sorted[i - 1][2] - i_sorted[j - 1][2])  # 匹配
                     )
 

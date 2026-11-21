@@ -1,7 +1,10 @@
 output/
 cache/
-test.py
+sandbox.py
 __pycache__/
 webapp/
 .git_old/
+mvlp.py
+test.py
 config.toml
+.vscode/

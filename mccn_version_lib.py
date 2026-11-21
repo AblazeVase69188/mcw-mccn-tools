@@ -118,7 +118,7 @@ def get_x19_notice(version: str) -> str:
     if lib_type == 0:
         result = lib.get_x19_notice(version)
     elif lib_type == 1:
-        result = lib.get_x19_notice(version).decode("gbk")
+        result = lib.get_x19_notice(version)
     if not result:
         raise MCCNVersionLibError(f"获取Java经典版更新公告失败：version={version}")
     return result

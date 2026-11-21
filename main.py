@@ -17,7 +17,8 @@ import mccn_version_lib
 MCCN_VERSION_KEYS = ("china-win", "china-win-be", "china-win-be-dev", "china-android", "china-android-pre", "china-android-dev", "china-ios", "china-mac", "china-ios-dev", "china-studio")
 
 
-def is_file_exists(filename):  # 判断文件是否存在
+def is_file_exists(filename):
+    """判断output目录下的文件是否存在，同时确保output目录存在"""
     dir = Path("output")
     if not dir.exists():
         dir.mkdir()
@@ -26,7 +27,12 @@ def is_file_exists(filename):  # 判断文件是否存在
     return file_path.exists()
 
 
-def get_zip_modify_time(filename):  # 获取压缩包修改时间
+def get_zip_modify_time(filename):
+    """
+    获取cache目录下的zip/7z修改时间，返回“Y年M月D日”，解析失败返回“&ndash;”
+    
+    不会确保cache目录存在，必须先调用下载函数
+    """
     dir = Path("cache")
     file_path = dir / filename
     latest_time = None
@@ -57,7 +63,12 @@ def get_zip_modify_time(filename):  # 获取压缩包修改时间
             return "&ndash;"
 
 
-def mcw_api(extra_params):  # 调用中文Minecraft Wiki MediaWiki API
+def mcw_api(extra_params):
+    """
+    调用中文Minecraft Wiki MediaWiki API，返回json
+    
+    未配置UA时直接返回
+    """
     if session is None:
         return None
     params = {
@@ -70,7 +81,8 @@ def mcw_api(extra_params):  # 调用中文Minecraft Wiki MediaWiki API
     return response.json()
 
 
-def get_section_index_by_name(page_name, section_name):  # 获取Wiki页面段落的索引
+def get_section_index_by_name(page_name, section_name):
+    """根据段落名称获取段落在Wiki页面上的索引，失败返回-1"""
     params = {
         "action": "parse",
         "page": page_name,
@@ -81,7 +93,7 @@ def get_section_index_by_name(page_name, section_name):  # 获取Wiki页面段�
     except Exception as e:
         print(f"获取Wiki页面段落信息失败：{e}")
         return -1
-    if not section_data:
+    if not section_data or "error" in section_data:
         return -1
     sections = section_data["parse"]["sections"]
     for section in sections:
@@ -90,7 +102,8 @@ def get_section_index_by_name(page_name, section_name):  # 获取Wiki页面段�
     return -1
 
 
-def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
+def get_edit_url(page_name, section=None):
+    """输出Wiki编辑链接，可选段落索引或名称"""
     if isinstance(section, int) and section >= 0:
         return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + f"?action=edit&section={section}"
     if isinstance(section, str):
@@ -100,7 +113,8 @@ def get_edit_url(page_name, section=None):  # 获取Wiki编辑链接
     return "https://zh.minecraft.wiki/w/" + requests.utils.quote(page_name) + "?action=edit"
 
 
-def get_page_wikitext(page_name):  # 获取Wiki页面源代码
+def get_page_wikitext(page_name):
+    """获取Wiki页面源代码，返回wikitext"""
     params = {
         "action": "query",
         "prop": "revisions",
@@ -119,7 +133,8 @@ def get_page_wikitext(page_name):  # 获取Wiki页面源代码
     return page_data["query"]["pages"][0]["revisions"][0]["slots"]["main"]["content"]
 
 
-def get_mcw_mccn_version_info():  # 获取Wiki上的中国版版本信息
+def get_mcw_mccn_version_info():
+    """获取Template:Version保存的中国版版本号，返回字典"""
     version_template = get_page_wikitext("Template:Version")
     if not version_template:
         return None
@@ -153,7 +168,12 @@ def get_mcw_mccn_version_info():  # 获取Wiki上的中国版版本信息
     return mccn_version_info
 
 
-def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定向的移动端版本
+def add_vanchor(rows):
+    """
+    为版本记录表格添加不重复的锚点，并收集需要重定向的不重复的Android/iOS版本号
+    
+    锚点优先顺序：Android/iOS/基岩互通版补丁版本号/基岩互通版版本号
+    """
     new_rows = [row.copy() for row in rows]
     seen_versions = set()
     mobile_versions = set()
@@ -171,7 +191,8 @@ def add_vanchor(rows):  # 为版本记录表格添加锚点，收集需要重定
     return new_rows, mobile_versions
 
 
-def get_latest_version_from_rows(rows, key):  # 获取指定平台最新版本号
+def get_latest_version_from_rows(rows, key):
+    """根据版本记录表格获取指定平台最新版本号"""
     for row in rows or []:
         v = row.get(key)
         if v and v != "&ndash;":
@@ -179,7 +200,8 @@ def get_latest_version_from_rows(rows, key):  # 获取指定平台最新版本�
     return ""
 
 
-def get_g79_last_full_main_version():  # 获取手游版最新主版本
+def get_g79_last_full_main_version():
+    """通过官包下载链接解析手游版最新主版本"""
     try:
         response = requests.get("https://adl.netease.com/d/g/mc/c/gwnew?type=android")
         response.raise_for_status()
@@ -192,8 +214,7 @@ def get_g79_last_full_main_version():  # 获取手游版最新主版本
     start_idx = text.find("https://g79.gdl.netease.com")
     end_idx = text.find(".apk", start_idx)
     if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-        # 28 = len("https://g79.gdl.netease.com/")
-        filename_parts = text[start_idx + 28:end_idx].split("-")
+        filename_parts = text[start_idx + len("https://g79.gdl.netease.com/"):end_idx].split("-")
         for part in filename_parts:
             if len(part) < 12 or '.' not in part:
                 continue
@@ -214,17 +235,20 @@ def get_g79_last_full_main_version():  # 获取手游版最新主版本
     return input("填写当前手游版主版本号：").strip()
 
 
-def get_g79_last_main_version(full_version):  # 获取手游版最新主版本前3位
+def get_main_version(full_version):
+    """返回3位版本号"""
     parts = full_version.split(".")
     return f"{parts[0]}.{parts[1]}.{parts[2]}"
 
 
-def get_version_top(version):  # 获取版本号前2位（元组）
+def get_version_top(version):
+    """返回2位版本号（元组）"""
     parts = version.split(".")
     return (int(parts[0]), int(parts[1]))
 
 
-def get_x19_pb_dev_version_by_url(url):  # 解析下载链接获取基岩互通版开发者测试版版本号
+def get_x19_pb_dev_version_by_url(url):
+    """通过下载链接解析基岩互通版开发者测试版版本号"""
     start_idx = url.rfind("_")
     end_idx = url.rfind(".zip")
     if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
@@ -235,6 +259,7 @@ def get_x19_pb_dev_version_by_url(url):  # 解析下载链接获取基岩互通�
 
 
 def parse_x19_notice(notice_raw):
+    """解析Java经典版/开发者启动器更新公告"""
     parts = notice_raw.splitlines()
     blocks = []
     for p in parts:
@@ -245,6 +270,11 @@ def parse_x19_notice(notice_raw):
 
 
 def format_x19_notice(notice_line):
+    """
+    分割Java经典版/开发者启动器更新公告文字
+
+    移除开头的“- ”“数字、”“数字. ”，然后在开头添加“* ”
+    """
     if notice_line.startswith("- "):
         return "* " + notice_line[2:]
     
@@ -285,7 +315,7 @@ release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
 g79_update_notice_raw = mccn_version_lib.get_g79_notice()
 g79_update_notice_json = g79_notice_parse.notice_to_json(g79_update_notice_raw)
 g79_main_version_full = get_g79_last_full_main_version()
-g79_main_version = get_g79_last_main_version(g79_main_version_full)
+g79_main_version = get_main_version(g79_main_version_full)
 g79_main_version_top = get_version_top(g79_main_version)
 g79_android_list, g79_ios_list = mccn_version_lib.get_g79_list()
 x19_pb_version_code = mccn_version_lib.get_x19_pb_code()
@@ -331,13 +361,8 @@ if is_file_exists("g79.json"):
         print("没有发现手游版更新")
     else:
         if pb_updated:
-            print("正在启动基岩互通版")
-            subprocess.Popen([str(pb_exe_path)])
-            print("基岩互通版版本号需要打开游戏自己读取，补丁版本号可自动读取")
             x19_pb_version = input("填写基岩互通版版本号：").strip()
-            with open(pb_manifest_path, "r", encoding="utf-8") as f:
-                x19_pb_manifest = json.load(f)
-            x19_pb_patch_version = x19_pb_manifest["version"]
+            x19_pb_patch_version = input("填写基岩互通版补丁版本号：").strip()
             if g79_json["pb_version"] != x19_pb_version:
                 pb_version_updated = True
                 g79_json["pb_version"] = x19_pb_version
@@ -345,7 +370,7 @@ if is_file_exists("g79.json"):
             x19_pb_top = get_version_top(x19_pb_version)
             if x19_pb_top > g79_main_version_top:
                 print("发现手游版主版本更新")
-                g79_main_version_new = get_g79_last_main_version(x19_pb_version)
+                g79_main_version_new = get_main_version(x19_pb_version)
                 print(f"⭐ 编辑主版本页面：{get_edit_url(f'中国版:手游版{g79_main_version_new}')}")
                 print("内容为：")
                 print("|-")
@@ -371,7 +396,6 @@ if is_file_exists("g79.json"):
                 print("| &ndash;")
                 print(f"| {release_date}")
 
-        # 生成wiki内容
         if g79_notice_updated:
             print("更新公告发生了以下更改：")
             print(notice_diff)
@@ -811,3 +835,5 @@ if android_updated or ios_updated or pb_updated or android_dev_updated or x19_pb
                 print(f"| {key} = {value}")
             else:
                 print(f"| {key} =")
+
+input("按回车键退出...")
