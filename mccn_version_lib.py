@@ -57,6 +57,28 @@ def get_x19_pb_code() -> str:
     return result
 
 
+def get_x19_pb_version(code: str) -> str:
+    """获取基岩互通版版本号"""
+    if lib_type == 0:
+        result = lib.get_x19_pb_version(code)
+    elif lib_type == 1:
+        result = lib.get_x19_pb_version(code)
+    if not result:
+        raise MCCNVersionLibError(f"获取基岩互通版版本号失败")
+    return result
+
+
+def get_x19_pb_patch_version(code: str) -> str:
+    """获取基岩互通版补丁版本号"""
+    if lib_type == 0:
+        result = lib.get_x19_pb_patch_version(code)
+    elif lib_type == 1:
+        result = lib.get_x19_pb_patch_version(code)
+    if not result:
+        raise MCCNVersionLibError(f"获取基岩互通版补丁版本号失败")
+    return result
+
+
 def get_g79_pkg(platform: str, version: str) -> bool:
     """获取手游版补丁包"""
     if lib_type == 0:
@@ -87,6 +109,17 @@ def get_android_dev_type() -> str:
         result = lib.get_android_dev_type()
     if not result:
         raise MCCNVersionLibError("获取Android开发者测试版类型失败：返回空内容")
+    return result
+
+
+def get_x19_pb_dev_url() -> str:
+    """获取基岩互通版开发者测试版下载地址"""
+    if lib_type == 0:
+        result = lib.get_x19_pb_dev_url()
+    elif lib_type == 1:
+        result = lib.get_x19_pb_dev_url()
+    if not result:
+        raise MCCNVersionLibError("获取基岩互通版开发者测试版下载地址失败")
     return result
 
 

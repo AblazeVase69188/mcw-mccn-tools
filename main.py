@@ -305,10 +305,6 @@ if not user_agent:
     print("未配置UA，部分与Wiki有关的功能可能受限")
     session = None
 
-fever_path = config["fever_path"]
-pb_exe_path = Path(fever_path) / "MCBedrock" / "Minecraft.Windows.exe"
-pb_manifest_path = Path(fever_path) / "MCBedrock" / "data" / "manifest"
-
 release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
 
 # 手游版/基岩互通版
@@ -328,8 +324,6 @@ ios_updated = []
 ios_pkg_dates = []
 pb_updated = False
 pb_version_updated = False
-x19_pb_version = None
-x19_pb_patch_version = None
 
 if is_file_exists("g79.json"):
     with open("output/g79.json", "r", encoding="utf-8") as f:
@@ -361,8 +355,8 @@ if is_file_exists("g79.json"):
         print("没有发现手游版更新")
     else:
         if pb_updated:
-            x19_pb_version = input("填写基岩互通版版本号：").strip()
-            x19_pb_patch_version = input("填写基岩互通版补丁版本号：").strip()
+            x19_pb_version = mccn_version_lib.get_x19_pb_version(x19_pb_version_code)
+            x19_pb_patch_version = mccn_version_lib.get_x19_pb_patch_version(x19_pb_version_code)
             if g79_json["pb_version"] != x19_pb_version:
                 pb_version_updated = True
                 g79_json["pb_version"] = x19_pb_version
@@ -506,7 +500,7 @@ if is_file_exists("g79.json"):
 
 else:
     print("本地没有手游版信息，仅做保存操作")
-    x19_pb_version = input("填写基岩互通版版本号：").strip()
+    x19_pb_version = mccn_version_lib.get_x19_pb_version(x19_pb_version_code)
     g79_json = {
         "update_notice": g79_update_notice_json,
         "main_version": g79_main_version,
@@ -519,10 +513,9 @@ else:
         json.dump(g79_json, f, ensure_ascii=False, indent=4)
 
 # 手游版开发者测试版
-# 基岩互通版自动检测需要登录。未来可能会做自动获取下载链接的功能
 android_dev_version = mccn_version_lib.get_android_dev_version()
-x19_pb_dev_url = input("填写基岩互通版开发者测试版下载链接（可留空，视为未更新）：").strip()
-x19_pb_dev_version = get_x19_pb_dev_version_by_url(x19_pb_dev_url) if x19_pb_dev_url else None
+x19_pb_dev_url = mccn_version_lib.get_x19_pb_dev_url()
+x19_pb_dev_version = get_x19_pb_dev_version_by_url(x19_pb_dev_url)
 android_dev_updated = False
 x19_pb_dev_updated = False
 if is_file_exists("g79_dev.json"):
@@ -534,7 +527,7 @@ if is_file_exists("g79_dev.json"):
         g79_dev_json["android_dev_version"] = android_dev_version
         android_dev_updated = True
 
-    if x19_pb_dev_version and g79_dev_json["x19_pb_dev_version"] != x19_pb_dev_version:
+    if g79_dev_json["x19_pb_dev_version"] != x19_pb_dev_version:
         print("发现基岩互通版开发者测试版更新")
         g79_dev_json["x19_pb_dev_version"] = x19_pb_dev_version
         x19_pb_dev_updated = True
@@ -574,7 +567,7 @@ if is_file_exists("g79_dev.json"):
 
 else:
     print("本地没有手游版开发者测试版信息，仅做保存操作")
-    x19_pb_dev_url = input("填写基岩互通版开发者测试版下载链接，不要留空：").strip()
+    x19_pb_dev_url = mccn_version_lib.get_x19_pb_dev_url()
     x19_pb_dev_version = get_x19_pb_dev_version_by_url(x19_pb_dev_url)
     g79_dev_json = {
         "android_dev_version": android_dev_version,
