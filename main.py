@@ -318,16 +318,24 @@ x19_pb_version_code = mccn_version_lib.get_x19_pb_code()
 
 g79_notice_updated = False
 g79_main_version_updated = False
+g79_last_main_version = ""
 android_updated = []
 android_pkg_dates = []
 ios_updated = []
 ios_pkg_dates = []
+g79_preview_version_top = None
+g79_preview_version_history = []
+g79_version_history = []
+g79_old_version_history = []
 pb_updated = False
 pb_version_updated = False
 
 if is_file_exists("g79.json"):
     with open("output/g79.json", "r", encoding="utf-8") as f:
         g79_json = json.load(f)
+
+    # 旧正式版主版本号用于把仍在更新的上一主版本单独成表
+    g79_last_main_version = g79_json.get("last_main_version", "")
     
     android_updated = [item for item in g79_android_list if item not in g79_json["android"]]
     ios_updated = [item for item in g79_ios_list if item not in g79_json["ios"]]
@@ -339,6 +347,8 @@ if is_file_exists("g79.json"):
         g79_notice_updated = True
     if g79_json["main_version"] != g79_main_version:
         print("发现手游版主版本更新")
+        g79_json["last_main_version"] = g79_json["main_version"]
+        g79_last_main_version = g79_json["main_version"]
         g79_json["main_version"] = g79_main_version
         g79_main_version_updated = True
     if android_updated:
@@ -351,9 +361,11 @@ if is_file_exists("g79.json"):
         print("发现基岩互通版更新")
         g79_json["pb_version_code"] = x19_pb_version_code
         pb_updated = True
-    if not g79_notice_updated and not android_updated and not ios_updated and not pb_updated:
+    if not g79_notice_updated and not android_updated and not ios_updated and not pb_updated and not g79_main_version_updated:
         print("没有发现手游版更新")
     else:
+        x19_pb_version = None
+        x19_pb_patch_version = None
         if pb_updated:
             x19_pb_version = mccn_version_lib.get_x19_pb_version(x19_pb_version_code)
             x19_pb_patch_version = mccn_version_lib.get_x19_pb_patch_version(x19_pb_version_code)
@@ -408,9 +420,10 @@ if is_file_exists("g79.json"):
                 ios_pkg_dates.append(mtime)
         
         if android_updated or ios_updated or pb_updated:
-            g79_preview_version_top, g79_preview_version_history, g79_version_history = g79_version_row.get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, g79_main_version_top)
+            g79_preview_version_top, g79_preview_version_history, g79_version_history, g79_old_version_history = g79_version_row.get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, g79_main_version_top, g79_last_main_version)
             g79_preview_version_history_vanchor, preview_mobile_versions = add_vanchor(g79_preview_version_history)
             g79_version_history_vanchor, mobile_versions = add_vanchor(g79_version_history)
+            g79_old_version_history_vanchor, old_mobile_versions = add_vanchor(g79_old_version_history)
 
             if g79_preview_version_history:
                 print(f"⭐ 编辑热更新段落（抢先体验版）：{get_edit_url(f'中国版:手游版{g79_preview_version_top}.0', '热更新')}")
@@ -452,7 +465,23 @@ if is_file_exists("g79.json"):
                 for v in x19_pb_versions:
                     print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
 
-            if g79_preview_version_history or g79_version_history:
+            if g79_old_version_history:
+                print(f"⭐ 编辑热更新段落（旧正式版）：{get_edit_url(f'中国版:手游版{g79_last_main_version}', '热更新')}")
+                print("内容为：")
+                for row in g79_old_version_history_vanchor:
+                    print("|-")
+                    print(f"| {row['android']}")
+                    print(f"| {row['ios']}")
+                    print(f"| {row['x19_base']}")
+                    print(f"| {row['x19_patch']}")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
+
+                for v in old_mobile_versions:
+                    print(f"⭐ 重定向页面（旧正式版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_last_main_version}#{v}]]")
+
+            if g79_preview_version_history or g79_version_history or g79_old_version_history:
                 print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
                 print("内容为：")
 
@@ -479,6 +508,16 @@ if is_file_exists("g79.json"):
                     print(f"| {row['pack_date']}")
                     print(f"| {release_date}")
 
+            if g79_old_version_history:
+                for row in g79_old_version_history:
+                    print("|-")
+                    print(f"| {row['android']}")
+                    print(f"| {row['ios']}")
+                    print(f"| &ndash;")
+                    print(f"| &ndash;")
+                    print(f"| {row['pack_date']}")
+                    print(f"| {release_date}")
+
         elif g79_notice_updated:
             print(f"（可能需要）⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}', '热更新')}")
 
@@ -500,10 +539,12 @@ if is_file_exists("g79.json"):
 
 else:
     print("本地没有手游版信息，仅做保存操作")
+    g79_last_main_version = input("填写旧正式版主版本号（如3.9.15，没有则直接回车）：").strip()
     x19_pb_version = mccn_version_lib.get_x19_pb_version(x19_pb_version_code)
     g79_json = {
         "update_notice": g79_update_notice_json,
         "main_version": g79_main_version,
+        "last_main_version": g79_last_main_version,
         "android": g79_android_list,
         "ios": g79_ios_list,
         "pb_version_code": x19_pb_version_code,
@@ -788,7 +829,7 @@ else:
         json.dump(mcs_json, f, ensure_ascii=False, indent=4)
 
 # Template:Version汇总输出
-if android_updated or ios_updated or pb_updated or android_dev_updated or x19_pb_dev_updated or x19_updated or mcs_updated:
+if android_updated or ios_updated or pb_updated or g79_main_version_updated or android_dev_updated or x19_pb_dev_updated or x19_updated or mcs_updated:
     print(f"⭐ 更新版本号：{get_edit_url('Template:Version')}")
     mcw_mccn_version_info = get_mcw_mccn_version_info()
     if mcw_mccn_version_info:
@@ -803,12 +844,21 @@ if android_updated or ios_updated or pb_updated or android_dev_updated or x19_pb
         if x19_pb_dev_updated:
             mcw_mccn_version_info["china-win-be-dev"] = x19_pb_dev_version
 
+        if g79_main_version_updated:
+            # 抢先体验版并入正式版：上一轮的抢先体验版版本号转为正式版版本号
+            android_pre = mcw_mccn_version_info.get("china-android-pre", "")
+            if android_pre and g79_version_row.get_version_top(android_pre) == g79_main_version_top:
+                mcw_mccn_version_info["china-android"] = android_pre
+            elif not get_latest_version_from_rows(g79_version_history, "android"):
+                mcw_mccn_version_info["china-android"] = g79_main_version_full
+            mcw_mccn_version_info["china-android-pre"] = ""
+
         if android_updated:
             android_last_version = get_latest_version_from_rows(g79_version_history, "android")
             if android_last_version:
                 mcw_mccn_version_info["china-android"] = android_last_version
-            android_pre_last_version = get_latest_version_from_rows(g79_preview_version_history, "android")
-            mcw_mccn_version_info["china-android-pre"] = android_pre_last_version
+            if g79_preview_version_history:
+                mcw_mccn_version_info["china-android-pre"] = get_latest_version_from_rows(g79_preview_version_history, "android")
 
         if android_dev_updated:
             mcw_mccn_version_info["china-android-dev"] = android_dev_version

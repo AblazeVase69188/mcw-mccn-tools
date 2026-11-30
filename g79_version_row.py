@@ -29,7 +29,25 @@ def parse_ver(v):
     return f"{parts[0]}.{parts[1]}", int(parts[2]), int(parts[3])
 
 
-def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, main_version):
+def get_version_top(version):
+    """返回两位版本号（元组），非法输入返回None"""
+    if not version:
+        return None
+    parts = version.split('.')
+    if len(parts) < 2:
+        return None
+    return (int(parts[0]), int(parts[1]))
+
+
+def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, main_version, last_main_version=None):
+    """
+    main_version：当前正式版主版本号（两位元组）
+    last_main_version：上一个正式版主版本号（三位字符串，如3.9.15），用于拆分仍在小幅更新的旧正式版
+
+    返回（抢先体验版版本号, 抢先体验版行, 当前正式版行, 旧正式版行）
+    """
+    last_main_version_top = get_version_top(last_main_version)
+
     # 按照前两位版本号分组
     groups = {}
 
@@ -51,6 +69,7 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
 
     preview_rows = []
     output_rows = []
+    old_rows = []
     preview_version = None
 
     # 降序处理分组
@@ -59,6 +78,13 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
 
         prefix_tuple = tuple(int(x) for x in prefix.split('.'))
         is_preview = main_version is not None and prefix_tuple > main_version
+        # 旧正式版：主版本已经切换，但旧主版本仍在发布热更新
+        is_old = (
+            not is_preview
+            and last_main_version_top is not None
+            and main_version is not None
+            and prefix_tuple < main_version
+        )
         if is_preview:
             preview_version = prefix
 
@@ -175,7 +201,7 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
 
         # 基岩互通版按版本号第4位和Android/iOS匹配
         x19_index = -1
-        if x19_data:
+        if x19_data and not is_old:
             x19_build = x19_data[2]
             best_diff = float('inf')
 
@@ -211,8 +237,11 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
                 'ios': i_ver,
             }
 
-            # 基岩互通版不会发布抢先体验版
-            if not is_preview:
+            # 基岩互通版不会发布抢先体验版；旧正式版也不再对应基岩互通版
+            if is_old:
+                row['x19_base'] = "&ndash;"
+                row['x19_patch'] = "&ndash;"
+            elif not is_preview:
                 x19_base = "&ndash;"
                 x19_patch = "&ndash;"
                 if x19_data and idx == x19_index:
@@ -236,10 +265,12 @@ def get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19
 
             if is_preview:
                 preview_rows.append(row)
+            elif is_old:
+                old_rows.append(row)
             else:
                 output_rows.append(row)
 
-    return preview_version, preview_rows, output_rows
+    return preview_version, preview_rows, output_rows, old_rows
 
 if __name__ == "__main__":
     def print_rows(rows):
@@ -247,8 +278,8 @@ if __name__ == "__main__":
             print("|-")
             print(f"| {row['android']}")
             print(f"| {row['ios']}")
-            print(f"| {row['x19_base']}")
-            print(f"| {row['x19_patch']}")
+            print(f"| {row.get('x19_base', '&ndash;')}")
+            print(f"| {row.get('x19_patch', '&ndash;')}")
             print(f"| {row['pack_date']}")
             print(f"| 2026年6月1日")
             print(f"| 体验优化")
@@ -373,7 +404,7 @@ if __name__ == "__main__":
     101
     110
     '''
-    output_rows = get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, (3, 8))
+    output_rows = get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, (3, 8))[2]
     print_rows(output_rows)
     
     '''
