@@ -10,8 +10,10 @@ import py7zr
 import requests
 
 import g79_notice_parse
+import g79_pages
 import g79_version_row
 import mccn_version_lib
+import wiki_table
 
 
 MCCN_VERSION_KEYS = ("china-win", "china-win-be", "china-win-be-dev", "china-android", "china-android-pre", "china-android-dev", "china-ios", "china-mac", "china-ios-dev", "china-studio")
@@ -168,27 +170,104 @@ def get_mcw_mccn_version_info():
     return mccn_version_info
 
 
-def add_vanchor(rows):
-    """
-    为版本记录表格添加不重复的锚点，并收集需要重定向的不重复的Android/iOS版本号
-    
-    锚点优先顺序：Android/iOS/基岩互通版补丁版本号/基岩互通版版本号
-    """
-    new_rows = [row.copy() for row in rows]
-    seen_versions = set()
-    mobile_versions = set()
-    priorities = ['android', 'ios', 'x19_patch', 'x19_base']
+def get_section_wikitext(page_name, section):
+    """获取页面某个段落的 wikitext，失败返回 None"""
+    if isinstance(section, str):
+        section = get_section_index_by_name(page_name, section)
+    if not isinstance(section, int) or section < 0:
+        return None
+    try:
+        section_data = mcw_api({
+            "action": "parse",
+            "page": page_name,
+            "prop": "wikitext",
+            "section": section,
+        })
+    except Exception as e:
+        print(f"获取Wiki页面段落失败：{e}")
+        return None
+    if not section_data or "error" in section_data:
+        return None
+    return section_data.get("parse", {}).get("wikitext")
 
-    for platform in priorities:
-        for row in new_rows:
-            v = row.get(platform)
-            if v and v != "&ndash;" and v not in seen_versions:
-                seen_versions.add(v)
-                row[platform] = f"{{{{text anchor|{v}}}}}"
-                if platform in ['android', 'ios']:
-                    mobile_versions.add(v)
 
-    return new_rows, mobile_versions
+TABLE_CACHE_FILE = Path("output/g79_cache.json")
+table_cache = {}
+table_cache_dirty = False
+
+
+def load_table_cache():
+    """读取页面表格缓存：上次写完之后各页面段落的文本"""
+    global table_cache
+    if not TABLE_CACHE_FILE.exists():
+        table_cache = {}
+        return
+    try:
+        data = json.loads(TABLE_CACHE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print(f"页面缓存解析失败，本轮改为从Wiki读取：{e}")
+        table_cache = {}
+        return
+    table_cache = data.get("tables", {}) if isinstance(data, dict) else {}
+
+
+def save_table_cache():
+    """保存页面表格缓存"""
+    if not table_cache_dirty:
+        return
+    TABLE_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "updated": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "tables": table_cache,
+    }
+    with open(TABLE_CACHE_FILE, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=4)
+
+
+def emit_page(page_name, section, spec, records, label):
+    """把版本行合并进页面现有表格，输出编辑指令，并更新本地缓存"""
+    global table_cache_dirty
+    if not records:
+        return None
+
+    text = get_section_wikitext(page_name, section) if section is not None else None
+    if text is None:
+        text = table_cache.get(page_name, {}).get("text")
+
+    table = wiki_table.parse_table(text, ncol=spec.ncol) if text else None
+    if table is not None and table.ncol != spec.ncol:
+        print(f"⚠ {page_name} 的表格有 {table.ncol} 列，预期 {spec.ncol} 列，本轮退回追加模式")
+        table = None
+
+    if table is None:
+        plan = g79_pages.plan(None, records, spec)
+        print(f"⭐ {label}：{get_edit_url(page_name, section)}")
+        if text:
+            print("⚠ 读不到段落里的表格，下面给出完整表格，若已有表格请对照替换：")
+        else:
+            print("页面或段落还不存在，新建内容为：")
+        print(g79_pages.new_section(spec, plan))
+        return plan
+
+    plan = g79_pages.plan(table, records, spec)
+    print(f"⭐ {label}：{get_edit_url(page_name, section)}")
+    print(g79_pages.instruction(plan))
+    anchors = table.anchors if table is not None else set()
+    print(g79_pages.render(plan, spec, anchors))
+    table_cache[page_name] = {"section": section, "text": g79_pages.apply_to_text(table, spec, anchors)}
+    table_cache_dirty = True
+    return plan
+
+
+def collect_versions(rows, keys):
+    """按出现顺序收集行里的版本号（去掉 &ndash;）"""
+    versions = []
+    for row in rows:
+        for key in keys:
+            value = row.get(key)
+            if value and value != "&ndash;" and value not in versions:
+                versions.append(value)
+    return versions
 
 
 def get_latest_version_from_rows(rows, key):
@@ -308,6 +387,7 @@ if not user_agent:
 release_date = datetime.datetime.now().strftime("%Y年%#m月%#d日")
 
 # 手游版/基岩互通版
+load_table_cache()
 g79_update_notice_raw = mccn_version_lib.get_g79_notice()
 g79_update_notice_json = g79_notice_parse.notice_to_json(g79_update_notice_raw)
 g79_main_version_full = get_g79_last_full_main_version()
@@ -366,6 +446,9 @@ if is_file_exists("g79.json"):
     else:
         x19_pb_version = None
         x19_pb_patch_version = None
+        main_top_effective = g79_main_version_top
+        main_version_effective = g79_main_version
+        last_main_effective = g79_last_main_version
         if pb_updated:
             x19_pb_version = mccn_version_lib.get_x19_pb_version(x19_pb_version_code)
             x19_pb_patch_version = mccn_version_lib.get_x19_pb_patch_version(x19_pb_version_code)
@@ -375,33 +458,13 @@ if is_file_exists("g79.json"):
 
             x19_pb_top = get_version_top(x19_pb_version)
             if x19_pb_top > g79_main_version_top:
-                print("发现手游版主版本更新")
-                g79_main_version_new = get_main_version(x19_pb_version)
-                print(f"⭐ 编辑主版本页面：{get_edit_url(f'中国版:手游版{g79_main_version_new}')}")
-                print("内容为：")
-                print("|-")
-                print("| &ndash;")
-                print("| &ndash;")
-                print(f"| {{{{text anchor|{x19_pb_version}}}}}") if x19_pb_version != x19_pb_patch_version else print(f"| {x19_pb_version}")
-                print(f"| {{{{text anchor|{x19_pb_patch_version}}}}}")
-                print("| &ndash;")
-                print(f"| {release_date}")
-                print("| &ndash;")
+                # 基岩互通版先于安装包换代：本轮按新主版本归类，避免这批行落进抢先体验页
+                print("发现手游版主版本更新（基岩互通版先于安装包换代）")
+                main_top_effective = x19_pb_top
+                main_version_effective = get_main_version(x19_pb_version)
+                last_main_effective = g79_main_version
 
-                print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{x19_pb_patch_version}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version_new}#{x19_pb_patch_version}]]")
-                if x19_pb_version != x19_pb_patch_version:
-                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{x19_pb_version}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version_new}#{x19_pb_version}]]")
-
-                print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
-                print("内容为：")
-                print("|-")
-                print("| &ndash;")
-                print("| &ndash;")
-                print(f"| {x19_pb_version}")
-                print(f"| {x19_pb_patch_version}")
-                print("| &ndash;")
-                print(f"| {release_date}")
-
+        g79_update_notice_text = None
         if g79_notice_updated:
             print("更新公告发生了以下更改：")
             print(notice_diff)
@@ -418,105 +481,46 @@ if is_file_exists("g79.json"):
                 mccn_version_lib.get_g79_pkg("ios", v)
                 mtime = get_zip_modify_time(f"ios_{v}.zip")
                 ios_pkg_dates.append(mtime)
-        
+
         if android_updated or ios_updated or pb_updated:
-            g79_preview_version_top, g79_preview_version_history, g79_version_history, g79_old_version_history = g79_version_row.get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, g79_main_version_top, g79_last_main_version)
-            g79_preview_version_history_vanchor, preview_mobile_versions = add_vanchor(g79_preview_version_history)
-            g79_version_history_vanchor, mobile_versions = add_vanchor(g79_version_history)
-            g79_old_version_history_vanchor, old_mobile_versions = add_vanchor(g79_old_version_history)
+            g79_preview_version_top, g79_preview_version_history, g79_version_history, g79_old_version_history = g79_version_row.get_rows(android_updated, android_pkg_dates, ios_updated, ios_pkg_dates, x19_pb_version, x19_pb_patch_version, main_top_effective, last_main_effective)
+
+            for row in g79_preview_version_history + g79_version_history + g79_old_version_history:
+                row["release_date"] = release_date
+                row["notice"] = g79_update_notice_text
 
             if g79_preview_version_history:
-                print(f"⭐ 编辑热更新段落（抢先体验版）：{get_edit_url(f'中国版:手游版{g79_preview_version_top}.0', '热更新')}")
-                print("内容为：")
-                for row in g79_preview_version_history_vanchor:
-                    print("|-")
-                    print(f"| {row['android']}")
-                    print(f"| {row['ios']}")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
-                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
-
-                for v in preview_mobile_versions:
-                    print(f"⭐ 重定向页面（抢先体验版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_preview_version_top}.0#{v}]]")
+                preview_page = f"中国版:手游版{g79_preview_version_top}.0"
+                emit_page(preview_page, "热更新", g79_pages.SPEC_PREVIEW,
+                          g79_preview_version_history, "编辑热更新段落（抢先体验版）")
+                for v in collect_versions(g79_preview_version_history, ("android", "ios")):
+                    print(f"⭐ 重定向页面（抢先体验版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[{preview_page}#{v}]]")
 
             if g79_version_history:
-                print(f"⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}', '热更新')}")
-                print("内容为：")
-                for row in g79_version_history_vanchor:
-                    print("|-")
-                    print(f"| {row['android']}")
-                    print(f"| {row['ios']}")
-                    if pb_version_updated or row['x19_base'] == "&ndash;":
-                        print(f"| {row['x19_base']}")
-                    else:
-                        print(f"| rowspan=\"2\" | {row['x19_base']}")
-                    print(f"| {row['x19_patch']}")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
-                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
-
-                for v in mobile_versions:
-                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
-                x19_pb_versions = []
-                if x19_pb_patch_version:
-                    x19_pb_versions.append(x19_pb_patch_version)
-                if pb_version_updated and x19_pb_version != x19_pb_patch_version:
-                    x19_pb_versions.append(x19_pb_version)
-                for v in x19_pb_versions:
-                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_main_version}#{v}]]")
+                main_page = f"中国版:手游版{main_version_effective}"
+                emit_page(main_page, "热更新", g79_pages.SPEC_MAIN,
+                          g79_version_history, "编辑热更新段落")
+                for v in collect_versions(g79_version_history, ("android", "ios")):
+                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[{main_page}#{v}]]")
+                x19_redirects = collect_versions(g79_version_history, ("x19_patch",))
+                if pb_version_updated:
+                    for v in collect_versions(g79_version_history, ("x19_base",)):
+                        if v not in x19_redirects:
+                            x19_redirects.append(v)
+                for v in x19_redirects:
+                    print(f"⭐ 重定向页面：{get_edit_url(f'中国版:基岩互通版{v}')}，内容为：#REDIRECT [[{main_page}#{v}]]")
 
             if g79_old_version_history:
-                print(f"⭐ 编辑热更新段落（旧正式版）：{get_edit_url(f'中国版:手游版{g79_last_main_version}', '热更新')}")
-                print("内容为：")
-                for row in g79_old_version_history_vanchor:
-                    print("|-")
-                    print(f"| {row['android']}")
-                    print(f"| {row['ios']}")
-                    print(f"| {row['x19_base']}")
-                    print(f"| {row['x19_patch']}")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
-                    print(f"|\n{g79_update_notice_text}") if g79_notice_updated else print("| &ndash;")
-
-                for v in old_mobile_versions:
-                    print(f"⭐ 重定向页面（旧正式版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[中国版:手游版{g79_last_main_version}#{v}]]")
+                old_page = f"中国版:手游版{g79_last_main_version}"
+                emit_page(old_page, "热更新", g79_pages.SPEC_OLD,
+                          g79_old_version_history, "编辑热更新段落（旧正式版）")
+                for v in collect_versions(g79_old_version_history, ("android", "ios")):
+                    print(f"⭐ 重定向页面（旧正式版）：{get_edit_url(f'中国版:手游版{v}')}，内容为：#REDIRECT [[{old_page}#{v}]]")
 
             if g79_preview_version_history or g79_version_history or g79_old_version_history:
-                print(f"⭐ 编辑手游版版本记录（热更新）：{get_edit_url('中国版:手游版版本记录/热更新', 1)}")
-                print("内容为：")
-
-            if g79_preview_version_history:
-                for row in g79_preview_version_history:
-                    print("|-")
-                    print(f"| style=\"background-color:#3d63\" | {row['android']}") if row['android'] != "&ndash;" else print("| &ndash;")
-                    print(f"| style=\"background-color:#3d63\" | {row['ios']}") if row['ios'] != "&ndash;" else print("| &ndash;")
-                    print(f"| &ndash;")
-                    print(f"| &ndash;")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
-
-            if g79_version_history:
-                for row in g79_version_history:
-                    print("|-")
-                    print(f"| {row['android']}")
-                    print(f"| {row['ios']}")
-                    if pb_version_updated or row['x19_base'] == "&ndash;":
-                        print(f"| {row['x19_base']}")
-                    else:
-                        print(f"| rowspan=\"2\" | {row['x19_base']}")
-                    print(f"| {row['x19_patch']}")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
-
-            if g79_old_version_history:
-                for row in g79_old_version_history:
-                    print("|-")
-                    print(f"| {row['android']}")
-                    print(f"| {row['ios']}")
-                    print(f"| &ndash;")
-                    print(f"| &ndash;")
-                    print(f"| {row['pack_date']}")
-                    print(f"| {release_date}")
+                emit_page("中国版:手游版版本记录/热更新", 1, g79_pages.SPEC_RECORD,
+                          g79_preview_version_history + g79_version_history + g79_old_version_history,
+                          "编辑手游版版本记录（热更新）")
 
         elif g79_notice_updated:
             print(f"（可能需要）⭐ 编辑热更新段落：{get_edit_url(f'中国版:手游版{g79_main_version}', '热更新')}")
@@ -527,14 +531,14 @@ if is_file_exists("g79.json"):
             print(f"⭐ 编辑手游版版本记录：{get_edit_url('中国版:手游版版本记录')}")
 
         if pb_version_updated:
-            print(f"⭐ 编辑基岩互通版版本记录：{get_edit_url('中国版:基岩互通版版本记录', 1)}")
-            print("内容为：")
-            print("|-")
-            print(f"| [[MCCN:基岩互通版{x19_pb_version}|{x19_pb_version}]]")
-            print(f"| {release_date}")
+            emit_page("中国版:基岩互通版版本记录", 1, g79_pages.SPEC_BEDROCK,
+                      [{"version": f"[[MCCN:基岩互通版{x19_pb_version}|{x19_pb_version}]]",
+                        "release_date": release_date}],
+                      "编辑基岩互通版版本记录")
 
         with open("output/g79.json", "w", encoding="utf-8") as f:
             json.dump(g79_json, f, ensure_ascii=False, indent=4)
+        save_table_cache()
         print("已保存更新内容至本地")
 
 else:
